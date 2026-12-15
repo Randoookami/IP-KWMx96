@@ -17,17 +17,25 @@ F = G / 'functions' / NAME
 LINK = CFG / NAME
 LUN = F / 'lun.0'
 IMAGE = Path('/var/lib/x96-kvm/media/vm-test.img')
+ISO = IMAGE.with_suffix('.iso')
 HID = {name for name, *_ in BASE['FUNCTIONS']}
 UNITS = ('x96-kvm-web.service', 'x96-kvm-video.service', 'x96-kvm-gadget.service',
          'x96-kvm-lab-web.service', 'x96-kvm-lab-video.service')
 
 
-def image_check():
-    check(IMAGE.resolve(strict=True) == IMAGE, 'Unexpected image path')
-    info = IMAGE.lstat()
-    check(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_size == 67108864
+def image_check(image=IMAGE):
+    check(image in (IMAGE, ISO), 'Unknown laboratory image')
+    check(image.resolve(strict=True) == image, 'Unexpected image path')
+    info = image.lstat()
+    size_ok = (info.st_size == 67108864 if image == IMAGE else
+               614400 <= info.st_size <= 16777216 and info.st_size % 2048 == 0)
+    check(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and size_ok
           and stat.S_IMODE(info.st_mode) == 0o400, 'Invalid test image')
-    info = IMAGE.parent.stat()
+    if image == ISO:
+        with image.open('rb') as stream:
+            stream.seek(16 * 2048)
+            check(stream.read(7) == b'\x01CD001\x01', 'Missing ISO9660 primary descriptor')
+    info = image.parent.stat()
     check(info.st_uid == 0 and stat.S_IMODE(info.st_mode) == 0o700, 'Invalid media directory')
 
 
@@ -79,18 +87,19 @@ def remove_media():
     print('Baseline HID configuration validated, UDC unbound; start standard services separately')
 
 
-def start():
+def start(cdrom=False):
     idle()
     shape()
     BASE['validate']()
-    image_check()
+    image = ISO if cdrom else IMAGE
+    image_check(image)
     check(not read(G / 'UDC'), 'Expected unbound UDC; stop standard gadget first')
     subprocess.run(['modprobe', 'usb_f_mass_storage'], check=True)
     F.mkdir()
     try:
-        for attr, value in (('removable', 1), ('cdrom', 0), ('ro', 1), ('file', IMAGE)):
+        for attr, value in (('removable', 1), ('cdrom', int(cdrom)), ('ro', 1), ('file', image)):
             put(LUN / attr, value)
-        for attr, value in (('removable', '1'), ('cdrom', '0'), ('ro', '1'), ('file', str(IMAGE))):
+        for attr, value in (('removable', '1'), ('cdrom', str(int(cdrom))), ('ro', '1'), ('file', str(image))):
             check(read(LUN / attr) == value, f'LUN {attr} mismatch')
         LINK.symlink_to(F)
         put(G / 'UDC', UDC)
@@ -155,7 +164,7 @@ def status():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('preflight', 'start', 'stop', 'status', 'eject', 'insert'))
+    parser.add_argument('action', choices=('preflight', 'start', 'start-iso', 'stop', 'status', 'eject', 'insert'))
     args = parser.parse_args()
     check(os.geteuid() == 0, 'Root required')
     with open('/run/lock/x96-kvm-virtual-media-lab.lock', 'a') as lock:
@@ -163,6 +172,8 @@ def main():
         if args.action == 'stop':
             idle()
             remove_media()
+        elif args.action == 'start-iso':
+            start(cdrom=True)
         elif args.action in ('eject', 'insert'):
             change_medium(args.action == 'insert')
         else:
