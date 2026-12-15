@@ -24,8 +24,8 @@ def require(condition, message):
 
 
 def unit_properties():
-    props = "ActiveState,SubState,Result,ExecStart,ExecStop,NeedDaemonReload,InvocationID"
-    output = subprocess.run(["systemctl", "show", "--no-pager", "-p", props, UNIT],
+    props = "ActiveState,SubState,Result,ExecStart,ExecStop,NeedDaemonReload,InvocationID,Job"
+    output = subprocess.run(["systemctl", "show", "--all", "--no-pager", "-p", props, UNIT],
                             check=True, capture_output=True, text=True, timeout=5).stdout
     return dict(line.split("=", 1) for line in output.splitlines() if "=" in line)
 
@@ -126,22 +126,28 @@ def journal_status(base):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("status", "check-image", "journal-status"))
+    parser.add_argument("action", choices=("status", "check-image", "journal-status", "recovery-status", "recover-empty", "recover-eject"))
     parser.add_argument("kind", nargs="?", choices=("iso", "img"))
     parser.add_argument("name", nargs="?")
+    parser.add_argument("--target-idle", action="store_true", help="Confirm target media I/O has stopped")
     args = parser.parse_args()
     try:
         require(os.geteuid() == 0, "Root required")
-        require((args.action in ("status", "journal-status") and args.kind is None and args.name is None) or
+        require((args.action in ("status", "journal-status", "recovery-status", "recover-empty", "recover-eject") and args.kind is None and args.name is None) or
                 (args.action == "check-image" and args.kind is not None and args.name is not None),
-                "Use status, journal-status or check-image KIND NAME")
+                "Use a status/recovery command or check-image KIND NAME")
+        require(args.target_idle == (args.action == "recover-eject"),
+                "Only recover-eject requires --target-idle")
         base = runpy.run_path(str(HERE / "gadget-service.py"))
         if args.action == "status":
             result = status(base)
         elif args.action == "journal-status":
             result = journal_status(base)
-        else:
+        elif args.action == "check-image":
             result = check_image(base, args.kind, args.name)
+        else:
+            from media_recovery import recover
+            result = recover(base, unit_properties, COMMAND, args.action)
         print(json.dumps(result, indent=2))
         return 0 if result["ready"] else 2
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
