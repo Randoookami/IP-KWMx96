@@ -87,3 +87,13 @@ Operator-provided console output confirms corrected retry completed successfully
 Decision: retain this one-time baseline as a local recovery option; full block backups are not a prerequisite for routine ConfigFS changes. Prioritize reproducible clean Debian installation, dependency management, automated deployment, update/uninstall and tested rollback from Git over device-specific images. Current installer only handles unit files; clean deployment still requires work and testing.
 
 Next: copy the verified backup to independent storage, boot original Debian 13.7 / 6.18.59-meson64 from eMMC without USB boot media, confirm existing services and physical KVM operation before any Mass Storage changes. VM-01 remains NOT TESTED.
+
+## VM-00 — return to eMMC, 2026-12-15
+
+Operator logs confirm Debian 13.7, kernel 6.18.59-meson64, root mmcblk1p2, boot mmcblk1p1, local clean feature/autostart at fd57d558798c19eda9eb9883ae51422e47ef2e7b. Three services active, zero failed units, UDC configured/high-speed, role device, all three HID nodes present, capture by-id present on xHCI 480M. HTTP status ready=true/active=false, HW MJPEG 1920x1080 30 FPS capture/queue/client, one client, SoC 44 C, available RAM 1616140 KiB. Return to original OS and server-side preflight PASS. Separate physical HID confirmation after this boot and off-device backup copy not yet supplied. No raw logs or private client identifiers published.
+
+## VM-01.1 — prepare test image (implementation, pending device test)
+
+Added scripts/prepare-media-test.sh. On clean feature/autostart at the verified baseline, fetch feature/virtual-media, check fast-forward ancestry and diff, switch to new branch. Install mtools (mkfs.vfat already present); run script as root. It creates a new 64 MiB FAT16 superfloppy image /var/lib/x96-kvm/media/vm-test.img with volume label X96KVMTEST and README.TXT. No loop mount, no physical block device formatting, no ConfigFS changes or service restarts. Requires root-only directory, checks free bytes and refuses existing target; builds in a temporary directory, verifies text readback and size, publishes without overwriting, sets file mode 0400 and prints SHA-256. Actual USB read-only protection requires lun.0/ro=1 during next test; file mode alone is not a substitute. For this small test use eMMC root; SD remains unmounted and backup isolated. Later media storage on SD is a separate design step.
+
+Local checks: bash -n, GNU dd conv=excl and ln -T no-overwrite behavior on temporary files PASS. Full FAT/mtools workflow and target hardware not tested here. On X96, verify output, file size, FAT type, README.TXT readback and unchanged service status. Do not add Mass Storage yet.
