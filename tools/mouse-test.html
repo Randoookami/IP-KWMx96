@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="uk">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IP-KWMx96 — HID mouse test</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101820;color:#e8edf4;font:16px system-ui,sans-serif;overflow:hidden}
+main{max-width:960px;margin:auto;padding:24px;pointer-events:none;user-select:none}
+h1{font-size:24px}p{color:#aebdce}#target{position:fixed;inset:0;z-index:-1;background:radial-gradient(circle at center,#263c50,#101820 65%)}#cross{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);font-size:60px;color:#7894ad;pointer-events:none}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}.stat{padding:12px;background:#203040;border:1px solid #47627a;border-radius:8px}.stat strong{display:block;font-size:20px;margin-top:6px}
+pre{max-height:26vh;overflow:hidden;white-space:pre-wrap;line-height:1.4;color:#b9d6ec}.foot{position:fixed;bottom:12px;color:#93a9bd}
+</style>
+<div id="target"></div><div id="cross">+</div>
+<main>
+<h1>IP-KWMx96 — тест миші</h1>
+<p>Максимізуйте вікно, тримайте курсор у полі сторінки. Ліва, середня, права кнопки та колесо не виконують навігаційних дій у цьому полі. F5 — скинути лічильники.</p>
+<div class="stats">
+<div class="stat">Координати<strong id="xy">—</strong></div>
+<div class="stat">Рухів<strong id="moves">0</strong></div>
+<div class="stat">Поточні кнопки<strong id="held">0</strong></div>
+<div class="stat">Ліва: down / up<strong id="left">0 / 0</strong></div>
+<div class="stat">Середня: down / up<strong id="middle">0 / 0</strong></div>
+<div class="stat">Права: down / up<strong id="right">0 / 0</strong></div>
+<div class="stat">Колесо вгору / вниз<strong id="wheel">0 / 0</strong></div>
+</div>
+<h2>Останні події</h2><pre id="log"></pre>
+<div class="foot">Локальний тест · без передавання даних</div>
+</main>
+<script>
+const el=id=>document.getElementById(id);
+let move=0, down=[0,0,0], up=[0,0,0], wheels=[0,0], logs=[];
+const names=['left','middle','right'];
+function log(s){logs.unshift(s);el('log').textContent=logs.slice(0,9).join('\n');}
+addEventListener('pointermove',e=>{el('xy').textContent=e.clientX+' / '+e.clientY;el('moves').textContent=++move;el('held').textContent=e.buttons;});
+for(const type of ['mousedown','mouseup']){
+ addEventListener(type,e=>{e.preventDefault();if(e.button>=0&&e.button<3){(type==='mousedown'?down:up)[e.button]++;el(names[e.button]).textContent=down[e.button]+' / '+up[e.button];}el('held').textContent=e.buttons;log(type+' button='+e.button+' buttons='+e.buttons);});
+}
+addEventListener('contextmenu',e=>e.preventDefault());
+addEventListener('auxclick',e=>e.preventDefault());
+addEventListener('wheel',e=>{e.preventDefault();if(e.deltaY<0)wheels[0]++;if(e.deltaY>0)wheels[1]++;el('wheel').textContent=wheels.join(' / ');log('wheel deltaY='+e.deltaY);},{passive:false});
+</script>
+</html>

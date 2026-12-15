@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="uk">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IP-KWMx96 · лабораторний KVM</title><link rel="stylesheet" href="/style.css"></head>
+<body>
+<header><div><b>IP-KWMx96</b><small>v0.3 · experimental</small></div><span id="connection">Керування вимкнено</span></header>
+<main><section class="toolbar">
+<button id="connect">Увімкнути керування</button><button id="disconnect" disabled>Вимкнути / відпустити</button>
+<label>Миша <select id="mode"><option value="absolute">Абсолютна</option><option value="relative">Відносна (pointer lock)</option></select></label>
+<button id="fullscreen">Повний екран</button>
+</section>
+<p id="hint">Відео доступне без керування. Після ввімкнення натисніть у полі відео для фокуса. Esc — вимкнути керування. Для відносної миші натисніть у відео для захоплення курсора.</p>
+<section id="screen" tabindex="0" aria-label="Відео керованого ПК"><img id="video" alt="MJPEG — очікування відео" draggable="false"></section>
+<section class="toolbar"><button id="cad" disabled>Ctrl + Alt + Delete</button><button id="release" disabled>Відпустити клавіші</button></section>
+<section class="stats">
+<div>Відео <strong id="fps">—</strong></div><div>USB Gadget <strong id="usb">—</strong></div>
+<div>CPU <strong id="temp">—</strong></div><div>RAM <strong id="ram">—</strong></div>
+<div>Load <strong id="load">—</strong></div></section>
+<p class="note">Тестовий режим: тільки localhost через SSH. Не запускайте одночасно CLI HID-тести. Розкладку визначає керований ПК; браузер може перехоплювати системні комбінації.</p>
+</main><script src="/app.js"></script></body></html>
