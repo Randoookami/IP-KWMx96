@@ -38,7 +38,7 @@
 ### VM-07.2 — штатний Virtual Media Manager
 
 - [x] VM-07.1: opt-in, порожній CD-ROM, stop/start, HID-only rollback та відновлення з фізичними тестами.
-- [ ] VM-07.2A: read-only core, перевірка структури та служб, спільні блокування.
+- [x] VM-07.2A: read-only core, перевірка структури та служб, спільні блокування; 6/6 unit tests та status на X96, SD змонтована, LUN порожній.
 - [ ] VM-07.2B: безпечні named SD insert/eject після визначення безпечного життєвого циклу непорожнього LUN; без eMMC fallback.
 - [ ] VM-07.2C: перемикання CD-ROM / Disk з контрольованим rebind.
 - [ ] VM-07.2D/E: stop/restart з образом, негативні тести, fail-closed, cold boot з/без SD; потім API/UI.
