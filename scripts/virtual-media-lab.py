@@ -106,6 +106,42 @@ def start():
         raise
 
 
+def change_medium(insert):
+    # Operator must unmount the target's test filesystem and stop all media I/O first.
+    # Standard services must remain inactive; transient laboratory services may run.
+    for unit in UNITS[:3]:
+        result = subprocess.run(['systemctl', 'show', '-p', 'ActiveState', '--value', unit],
+                                check=True, text=True, stdout=subprocess.PIPE)
+        check(result.stdout.strip() == 'inactive', f'{unit} is not inactive')
+    shape()
+    check(F.is_dir() and LINK.is_symlink(), 'Laboratory Mass Storage is missing')
+    check(read(G / 'UDC') == UDC and read(U / 'state') == 'configured',
+          'Expected configured laboratory gadget')
+    for attr, value in (('removable', '1'), ('cdrom', '0'), ('ro', '1')):
+        check(read(LUN / attr) == value, f'Unexpected LUN {attr}')
+    BASE['verify_nodes']()
+    current = read(LUN / 'file')
+    check(current in ('', str(IMAGE)), 'Unexpected backing file; refusing to modify')
+    if insert:
+        image_check()
+        check(not current, 'Medium already present; eject first')
+        put(LUN / 'file', IMAGE)
+        expected = str(IMAGE)
+    else:
+        expected = ''
+        if current:
+            # A newline is an actual ConfigFS write; a zero-byte write is not.
+            # Do not use forced_eject if the host has prevented removal.
+            put(LUN / 'file', '')
+    check(read(LUN / 'file') == expected, 'Backing file readback mismatch')
+    check(read(LUN / 'ro') == '1', 'Read-only flag changed unexpectedly')
+    check(read(G / 'UDC') == UDC and read(U / 'state') == 'configured',
+          'USB link state changed during medium operation')
+    BASE['verify_nodes']()
+    print('Medium inserted' if insert else 'Medium ejected')
+    status()
+
+
 def status():
     shape()
     print('UDC:', read(G / 'UDC') or 'unbound')
@@ -119,7 +155,7 @@ def status():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('preflight', 'start', 'stop', 'status'))
+    parser.add_argument('action', choices=('preflight', 'start', 'stop', 'status', 'eject', 'insert'))
     args = parser.parse_args()
     check(os.geteuid() == 0, 'Root required')
     with open('/run/lock/x96-kvm-virtual-media-lab.lock', 'a') as lock:
@@ -127,6 +163,8 @@ def main():
         if args.action == 'stop':
             idle()
             remove_media()
+        elif args.action in ('eject', 'insert'):
+            change_medium(args.action == 'insert')
         else:
             {'preflight': preflight, 'start': start, 'status': status}[args.action]()
 
