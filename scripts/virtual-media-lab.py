@@ -126,16 +126,19 @@ def change_medium(insert):
     check(F.is_dir() and LINK.is_symlink(), 'Laboratory Mass Storage is missing')
     check(read(G / 'UDC') == UDC and read(U / 'state') == 'configured',
           'Expected configured laboratory gadget')
-    for attr, value in (('removable', '1'), ('cdrom', '0'), ('ro', '1')):
+    for attr, value in (('removable', '1'), ('ro', '1')):
         check(read(LUN / attr) == value, f'Unexpected LUN {attr}')
+    mode = read(LUN / 'cdrom')
+    check(mode in ('0', '1'), 'Unexpected CD-ROM flag')
+    image = ISO if mode == '1' else IMAGE
     BASE['verify_nodes']()
     current = read(LUN / 'file')
-    check(current in ('', str(IMAGE)), 'Unexpected backing file; refusing to modify')
+    check(current in ('', str(image)), 'Unexpected backing file; refusing to modify')
     if insert:
-        image_check()
+        image_check(image)
         check(not current, 'Medium already present; eject first')
-        put(LUN / 'file', IMAGE)
-        expected = str(IMAGE)
+        put(LUN / 'file', image)
+        expected = str(image)
     else:
         expected = ''
         if current:
@@ -144,6 +147,7 @@ def change_medium(insert):
             put(LUN / 'file', '')
     check(read(LUN / 'file') == expected, 'Backing file readback mismatch')
     check(read(LUN / 'ro') == '1', 'Read-only flag changed unexpectedly')
+    check(read(LUN / 'cdrom') == mode, 'CD-ROM flag changed unexpectedly')
     check(read(G / 'UDC') == UDC and read(U / 'state') == 'configured',
           'USB link state changed during medium operation')
     BASE['verify_nodes']()
