@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""VM-07.2A: inspect the validated standard empty optical gadget; no media writes."""
+"""Inspect and manage the standard read-only optical gadget."""
 import argparse
 from contextlib import redirect_stdout
 import io
@@ -126,18 +126,19 @@ def journal_status(base):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("status", "check-image", "journal-status", "recovery-status", "recover-empty", "recover-eject"))
+    parser.add_argument("action", choices=("status", "check-image", "journal-status", "recovery-status", "recover-empty", "recover-eject", "media-status", "insert", "eject"))
     parser.add_argument("kind", nargs="?", choices=("iso", "img"))
     parser.add_argument("name", nargs="?")
     parser.add_argument("--target-idle", action="store_true", help="Confirm target media I/O has stopped")
     args = parser.parse_args()
     try:
         require(os.geteuid() == 0, "Root required")
-        require((args.action in ("status", "journal-status", "recovery-status", "recover-empty", "recover-eject") and args.kind is None and args.name is None) or
-                (args.action == "check-image" and args.kind is not None and args.name is not None),
-                "Use a status/recovery command or check-image KIND NAME")
-        require(args.target_idle == (args.action == "recover-eject"),
-                "Only recover-eject requires --target-idle")
+        require((args.action in ("status", "journal-status", "recovery-status", "recover-empty", "recover-eject", "media-status", "eject") and args.kind is None and args.name is None) or
+                (args.action == "check-image" and args.kind is not None and args.name is not None) or
+                (args.action == "insert" and args.kind == "iso" and args.name is not None),
+                "Use a status/recovery command, check-image KIND NAME, insert iso NAME or eject")
+        require(args.target_idle == (args.action in ("recover-eject", "eject")),
+                "Eject and recover-eject require --target-idle; other commands do not")
         base = runpy.run_path(str(HERE / "gadget-service.py"))
         if args.action == "status":
             result = status(base)
@@ -145,6 +146,9 @@ def main():
             result = journal_status(base)
         elif args.action == "check-image":
             result = check_image(base, args.kind, args.name)
+        elif args.action in ("media-status", "insert", "eject"):
+            from media_operations import operate
+            result = operate(base, unit_properties, COMMAND, args.action, args.name)
         else:
             from media_recovery import recover
             result = recover(base, unit_properties, COMMAND, args.action)
