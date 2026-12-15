@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Prepare the validated X96 composite configuration; no bootloader changes."""
 import argparse
+import fcntl
 import os
 from pathlib import Path
 import runpy
@@ -13,6 +14,10 @@ HERE = Path(__file__).resolve().parent
 ROOT = Path("/sys/kernel/config/usb_gadget")
 G = ROOT / "x96kvm"
 CFG = G / "configs/c.1"
+MEDIA_NAME = "mass_storage.media"
+MEDIA = G / "functions" / MEDIA_NAME
+MEDIA_LINK = CFG / MEDIA_NAME
+LUN = MEDIA / "lun.0"
 ROLE = Path("/sys/class/usb_role/d0078080.usb-role-switch/role")
 UDC = "c9100000.usb"
 U = Path("/sys/class/udc") / UDC
@@ -59,12 +64,14 @@ def prepare():
     check(not ({p.name for p in ROOT.iterdir()} - {G.name}),
           "Other USB gadget present; no changes made")
 
-def validate():
+def validate(media=False):
     check(read(ROLE) == "device", "Unexpected USB role")
     check(read(G / "UDC") in ("", UDC), "Unexpected UDC binding")
     check({p.name for p in (G / "configs").iterdir()} == {"c.1"},
           "Unexpected configurations")
     names = {name for name, *_ in FUNCTIONS}
+    if media:
+        names.add(MEDIA_NAME)
     check({p.name for p in (G / "functions").iterdir()} == names,
           "Unexpected functions; refusing to overwrite")
     check({p.name for p in CFG.iterdir() if p.is_symlink()} == names,
@@ -84,6 +91,11 @@ def validate():
                           ("report_length", length), ("no_out_endpoint", no_out)):
             check(int(read(f / attr)) == val, f"{name}: unexpected {attr}")
         check((f / "report_desc").read_bytes() == desc, "Descriptor mismatch: " + name)
+    if media:
+        check(MEDIA_LINK.resolve() == MEDIA.resolve(), "Invalid Mass Storage link")
+        for attr, expected in (("removable", "1"), ("cdrom", "1"), ("ro", "1"), ("file", "")):
+            check(read(LUN / attr) == expected, "Unexpected Mass Storage " + attr)
+        check({p.name for p in MEDIA.iterdir() if p.is_dir()} == {"lun.0"}, "Unexpected LUN set")
 
 def verify_nodes():
     for i, (name, *_) in enumerate(FUNCTIONS):
@@ -157,11 +169,77 @@ def stop():
         put(G / "UDC", "")
         print("UDC unbound; configuration retained for restart", flush=True)
 
+def start_media():
+    """Opt-in stage 1: standard service, empty optical LUN, no SD dependency."""
+    prepare()
+    if not G.exists():
+        print("Creating composite gadget", flush=True)
+        create()
+    if MEDIA.exists():
+        validate(media=True)
+        start_binding = not read(G / "UDC")
+        if start_binding:
+            put(G / "UDC", UDC)
+        try:
+            verify_nodes()
+        except Exception:
+            if start_binding:
+                put(G / "UDC", "")
+            raise
+        print("Empty CD-ROM gadget ready; UDC state:", read(U / "state"), flush=True)
+        return
+
+    validate()
+    check(not read(G / "UDC"), "Stop legacy gadget before enabling Virtual Media")
+    subprocess.run(["modprobe", "usb_f_mass_storage"], check=True)
+    MEDIA.mkdir()
+    try:
+        for attr, value in (("removable", 1), ("cdrom", 1), ("ro", 1)):
+            put(LUN / attr, value)
+        check(not read(LUN / "file"), "Expected empty LUN")
+        MEDIA_LINK.symlink_to(MEDIA)
+        validate(media=True)
+        put(G / "UDC", UDC)
+        verify_nodes()
+    except Exception:
+        # Only undo the function created by this invocation.
+        if read(G / "UDC") == UDC:
+            put(G / "UDC", "")
+        if MEDIA_LINK.is_symlink():
+            MEDIA_LINK.unlink()
+        MEDIA.rmdir()
+        validate()
+        raise
+    print("Empty CD-ROM gadget ready; UDC state:", read(U / "state"), flush=True)
+
+
+def stop_media():
+    if not G.exists():
+        return
+    if not MEDIA.exists():
+        stop()
+        return
+    # Stage 1 only: an unexpected backing file is not ours to detach.
+    validate(media=True)
+    if read(G / "UDC"):
+        put(G / "UDC", "")
+    MEDIA_LINK.unlink()
+    MEDIA.rmdir()
+    validate()
+    print("Virtual Media removed; baseline HID retained unbound", flush=True)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("action", choices=("start", "stop"))
+    p.add_argument("--virtual-media", action="store_true", help="Opt-in empty CD-ROM LUN")
     a = p.parse_args()
     check(os.geteuid() == 0, "Root required")
+    if a.virtual_media:
+        with open("/run/lock/x96-kvm-virtual-media-lab.lock", "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            (start_media if a.action == "start" else stop_media)()
+        return
     if a.action == "start":
         start()
     else:
