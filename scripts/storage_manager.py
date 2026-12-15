@@ -173,7 +173,11 @@ def main():
     args = parser.parse_args()
     try:
         require(os.geteuid() == 0, "Root required in laboratory version")
-        with open(LOCK, "a") as lock:
+        lockfd = os.open(LOCK, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        with os.fdopen(lockfd, "w") as lock:
+            info = os.fstat(lock.fileno())
+            require(stat.S_ISREG(info.st_mode) and info.st_uid == 0
+                    and stat.S_IMODE(info.st_mode) == 0o600, "Unsafe storage lock")
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             with storage() as (root, identity, folders):
                 result = {"ready": True, "filesystem": "exfat", **capacity(root)}
