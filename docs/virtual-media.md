@@ -67,3 +67,11 @@ References:
 - https://code.googlesource.com/linux/torvalds/linux/+/7bcf809b1e7889ab7e75fe1fcf8f1a98332f36d2/drivers/usb/dwc2/gadget.c
 - https://linux.googlesource.com/linux/kernel/git/torvalds/linux/+/e34881c84c255bc300f24d9fe685324be20da3d1/lib/Kconfig.debug
 - https://github.com/devmfc/debian-on-amlogic/blob/main/README.md
+
+## VM-00 — independent USB boot, 2026-12-15
+
+Operator-provided output directly confirms Debian 13.8, Linux 6.18.64-meson64 aarch64 running from USB /dev/sda2 (ext4 root), /dev/sda1 (vfat boot). This is the independent environment, not an upgrade of the installed Debian 13.7 on eMMC. USB boot: PASS. Exact physical boot sequence was not separately reported.
+
+MMC identity rechecked: mmcblk1 MMC 016G72, user area 15758000128 bytes, p1 536870912 bytes, p2 12146704384 bytes, boot0/boot1 each 4194304 bytes and RO. mmcblk0 SD with exFAT partition mmcblk0p1. Mount listing contains no eMMC or SD partitions; swapon output empty. dd and sha256sum available, partitioning tools fdisk/sfdisk absent. Offline backup preflight: PASS. No backup creation or restore result yet.
+
+Next: verify identities, exact source sizes, absence of mounts/swap again immediately before copying; mount only the SD destination RW, check free bytes, use a new backup directory, copy the three source areas into separate regular files without overwriting, record partition starts/sizes and source SHA-256. Flush and unmount the SD, remount read-only, verify file sizes and all three source-derived hashes; unmount again. Do not write eMMC, boot partitions, RPMB or bootloader configuration. Preserve backup outside device; no upload of images, UUIDs or raw logs to GitHub. Restore test remains unperformed.
