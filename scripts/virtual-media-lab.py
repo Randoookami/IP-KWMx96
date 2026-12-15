@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Temporary VM-02 test; normal systemd units must be stopped before start/stop."""
+import argparse
+import fcntl
+import os
+from pathlib import Path
+import runpy
+import stat
+import subprocess
+import sys
+
+BASE = runpy.run_path(str(Path(__file__).resolve().with_name('gadget-service.py')))
+G, CFG, U, UDC = (BASE[k] for k in ('G', 'CFG', 'U', 'UDC'))
+read, put, check = (BASE[k] for k in ('read', 'put', 'check'))
+NAME = 'mass_storage.media'
+F = G / 'functions' / NAME
+LINK = CFG / NAME
+LUN = F / 'lun.0'
+IMAGE = Path('/var/lib/x96-kvm/media/vm-test.img')
+HID = {name for name, *_ in BASE['FUNCTIONS']}
+UNITS = ('x96-kvm-web.service', 'x96-kvm-video.service', 'x96-kvm-gadget.service',
+         'x96-kvm-lab-web.service', 'x96-kvm-lab-video.service')
+
+
+def image_check():
+    check(IMAGE.resolve(strict=True) == IMAGE, 'Unexpected image path')
+    info = IMAGE.lstat()
+    check(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_size == 67108864
+          and stat.S_IMODE(info.st_mode) == 0o400, 'Invalid test image')
+    info = IMAGE.parent.stat()
+    check(info.st_uid == 0 and stat.S_IMODE(info.st_mode) == 0o700, 'Invalid media directory')
+
+
+def idle():
+    for unit in UNITS:
+        if unit.startswith('x96-kvm-lab-'):
+            loaded = subprocess.run(['systemctl', 'list-units', '--all', '--plain',
+                                     '--no-legend', '--no-pager', unit], check=True,
+                                    text=True, stdout=subprocess.PIPE)
+            if not loaded.stdout.strip():
+                continue
+        result = subprocess.run(['systemctl', 'show', '-p', 'ActiveState', '--value', unit],
+                                check=True, text=True, stdout=subprocess.PIPE)
+        check(result.stdout.strip() == 'inactive', f'{unit} is not inactive')
+
+
+def shape():
+    check({p.name for p in BASE['ROOT'].iterdir()} == {G.name}, 'Unexpected gadget set')
+    check(read(BASE['ROLE']) == 'device', 'Unexpected role')
+    check(read(G / 'UDC') in ('', UDC), 'Unexpected UDC')
+    check({p.name for p in (G / 'configs').iterdir()} == {'c.1'}, 'Unexpected configurations')
+    funcs = {p.name for p in (G / 'functions').iterdir()}
+    links = {p.name for p in CFG.iterdir() if p.is_symlink()}
+    check(funcs in (HID, HID | {NAME}), 'Unexpected functions')
+    check(links in (HID, HID | {NAME}), 'Unexpected links')
+    for name in links:
+        check((CFG / name).resolve() == (G / 'functions' / name).resolve(), 'Unexpected link target')
+
+
+def preflight():
+    shape()
+    BASE['validate']()
+    image_check()
+    BASE['verify_nodes']()
+    check(read(G / 'UDC') == UDC, 'Expected working bound HID gadget')
+    print('Preflight PASS; no gadget changes')
+
+
+def remove_media():
+    shape()
+    if read(G / 'UDC'):
+        put(G / 'UDC', '')
+    if LINK.is_symlink():
+        LINK.unlink()
+    if F.exists():
+        # Removing the function drops the default LUN and closes its backing file.
+        F.rmdir()
+    BASE['validate']()
+    print('Baseline HID configuration validated, UDC unbound; start standard services separately')
+
+
+def start():
+    idle()
+    shape()
+    BASE['validate']()
+    image_check()
+    check(not read(G / 'UDC'), 'Expected unbound UDC; stop standard gadget first')
+    subprocess.run(['modprobe', 'usb_f_mass_storage'], check=True)
+    F.mkdir()
+    try:
+        for attr, value in (('removable', 1), ('cdrom', 0), ('ro', 1), ('file', IMAGE)):
+            put(LUN / attr, value)
+        for attr, value in (('removable', '1'), ('cdrom', '0'), ('ro', '1'), ('file', str(IMAGE))):
+            check(read(LUN / attr) == value, f'LUN {attr} mismatch')
+        LINK.symlink_to(F)
+        put(G / 'UDC', UDC)
+        BASE['verify_nodes']()
+        print('Lab bind PASS; attach target to test enumeration')
+        status()
+    except BaseException:
+        print('Lab setup failed; attempting rollback', file=sys.stderr)
+        try:
+            remove_media()
+        except Exception as error:
+            print(f'Rollback failed: {error}; use controlled reboot with OTG disconnected', file=sys.stderr)
+        raise
+
+
+def status():
+    shape()
+    print('UDC:', read(G / 'UDC') or 'unbound')
+    print('State:', read(U / 'state'))
+    print('Speed:', read(U / 'current_speed'))
+    print('Functions:', ', '.join(sorted(p.name for p in (G / 'functions').iterdir())))
+    if F.exists():
+        for attr in ('removable', 'cdrom', 'ro', 'file'):
+            print(f'{attr}: {read(LUN / attr)}')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('action', choices=('preflight', 'start', 'stop', 'status'))
+    args = parser.parse_args()
+    check(os.geteuid() == 0, 'Root required')
+    with open('/run/lock/x96-kvm-virtual-media-lab.lock', 'a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if args.action == 'stop':
+            idle()
+            remove_media()
+        else:
+            {'preflight': preflight, 'start': start, 'status': status}[args.action]()
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+        print('ERROR:', error, file=sys.stderr)
+        sys.exit(1)
