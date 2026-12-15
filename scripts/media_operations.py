@@ -1,4 +1,4 @@
-"""Standard read-only optical media transactions; all writers must cooperate."""
+"""Standard read-only media transactions; all writers must cooperate."""
 import os
 import secrets
 
@@ -14,15 +14,17 @@ def require(condition, message):
         raise RuntimeError(message)
 
 
-def operate(base, get_properties, command, action, name=None):
+def operate(base, get_properties, command, action, name=None, *, kind="iso"):
     require(action in ("media-status", "insert", "eject"), "Unknown media operation")
-    require((action == "insert") == (name is not None), "Insert requires an ISO name")
+    require((action == "insert") == (name is not None), "Insert requires an image name")
     with lock(GADGET_LOCK):
         unit = unit_snapshot(get_properties, command)
         require(unit[0] == ("active", "exited"), "Standard service not active; use recovery-status")
         invocation = unit[1]
         shape, binding, backing = gadget_snapshot(base)
-        require(shape == "optical" and binding == base["UDC"], "Bound optical gadget required")
+        require(shape in ("optical", "disk") and binding == base["UDC"], "Bound media gadget required")
+        mode = "cdrom" if shape == "optical" else "disk"
+        expected_kind = "iso" if mode == "cdrom" else "img"
         with open_journal() as journal:
             require(journal is not None, "Runtime directory missing; controlled restart required")
             record = journal.read()
@@ -35,16 +37,17 @@ def operate(base, get_properties, command, action, name=None):
                 require(journal.read() == wanted_record, "Journal changed during transaction")
 
             recheck(backing, record)
-            state = classify(record, backing, invocation)
+            state = classify(record, backing, invocation, kind=expected_kind)
             if action == "insert":
+                require(kind == expected_kind, "Image type does not match media mode")
                 require(state == "empty", "LUN or journal not empty; inspect recovery-status")
                 import storage_manager as storage
                 with lock(storage.LOCK, strict=True):
                     with storage.storage() as (root, identity, folders):
-                        with open_image(storage, root, identity, folders, "iso", name) as (fd, _):
+                        with open_image(storage, root, identity, folders, kind, name) as (fd, _):
                             info = os.fstat(fd)
                             pending = {"version": 1, "phase": "pending", "transaction": secrets.token_hex(16),
-                                       "invocation": invocation, "kind": "iso", "name": name,
+                                       "invocation": invocation, "kind": kind, "name": name,
                                        "device": info.st_dev, "inode": info.st_ino,
                                        "size": info.st_size, "mount_id": identity}
                             wanted = expected_path(pending)
@@ -66,14 +69,14 @@ def operate(base, get_properties, command, action, name=None):
                 require(state in ("recorded", "empty"), "Unverified state; use recovery-status")
                 if state == "recorded":
                     release_recorded(journal, invocation, lambda: base["read"](lun),
-                                     lambda: base["put"](lun, ""))
+                                     lambda: base["put"](lun, ""), kind=expected_kind)
                     recheck("", record)
                     journal.clear_empty("")
                     backing, record = "", None
                     recheck(backing, record)
-            state = classify(record, backing, invocation)
+            state = classify(record, backing, invocation, kind=expected_kind)
             return {"ready": state in ("empty", "recorded"), "stage": "VM-07.2B.3",
-                    "action": action, "mode": "cdrom", "read_only": True,
+                    "action": action, "mode": mode, "read_only": True,
                     "occupied": bool(backing), "journal_state": state,
                     "image": {"name": record["name"], "size_bytes": record["size"]}
                     if state == "recorded" else None,

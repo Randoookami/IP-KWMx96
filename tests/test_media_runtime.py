@@ -208,3 +208,11 @@ class ServiceTests(unittest.TestCase):
         service.validate(media=True, require_empty=False)
         (service.LUN / "file").write_text("")
         service.validate(media=True)
+        (service.LUN / "cdrom").write_text("0")
+        self.assertEqual(service.media_mode(), "disk")
+        with self.assertRaisesRegex(RuntimeError, "Unexpected Mass Storage cdrom"):
+            service.validate(media=True)
+        service.validate(media=True, mode="disk")
+        (service.LUN / "ro").write_text("0")
+        with self.assertRaisesRegex(RuntimeError, "Unexpected Mass Storage ro"):
+            service.validate(media=True, mode="disk")

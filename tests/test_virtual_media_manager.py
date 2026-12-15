@@ -37,7 +37,7 @@ class CoreTests(unittest.TestCase):
         base = {"U": Path("/fake/udc"), "read": Mock(side_effect=["configured", "high-speed"])}
         with patch.object(vm, "lock", return_value=nullcontext()), \
              patch.object(vm, "check_unit") as unit, \
-             patch.object(vm, "validate_empty") as validate, \
+             patch.object(vm, "validate_empty", return_value="cdrom") as validate, \
              patch.object(vm, "storage_snapshot", return_value={"ready": False}):
             result = vm.status(base)
         self.assertTrue(result["ready"])
@@ -46,6 +46,20 @@ class CoreTests(unittest.TestCase):
         self.assertFalse(result["mutations_supported"])
         self.assertEqual(unit.call_count, 2)
         self.assertEqual(validate.call_count, 2)
+
+    def test_disk_status_and_mode_change(self):
+        base = {"U": Path("/fake/udc"), "read": Mock(side_effect=["configured", "high-speed"])}
+        with patch.object(vm, "lock", return_value=nullcontext()), \
+             patch.object(vm, "check_unit"), \
+             patch.object(vm, "validate_empty", return_value="disk"), \
+             patch.object(vm, "storage_snapshot", return_value={"ready": True}):
+            self.assertEqual(vm.status(base)["mode"], "disk")
+        with patch.object(vm, "lock", return_value=nullcontext()), \
+             patch.object(vm, "check_unit"), \
+             patch.object(vm, "validate_empty", side_effect=["disk", "cdrom"]), \
+             patch.object(vm, "storage_snapshot", return_value={"ready": True}):
+            with self.assertRaisesRegex(RuntimeError, "Media mode changed"):
+                vm.status(base)
 
     def test_invalid_gadget_never_inspects_storage(self):
         with patch.object(vm, "lock", return_value=nullcontext()), \

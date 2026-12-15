@@ -8,7 +8,7 @@
 | v0.2.0 — Composite HID | Основні тести пройдено | Три HID-інтерфейси, кнопки, колесо та одночасне відео |
 | v0.3.0 — Web Interface | Функціональні тести пройдено | FastAPI, WebSocket, браузерне керування, телеметрія через SSH |
 | v0.3.1 — Автозапуск та відновлення | Основні тести пройдено | systemd, reboot, cold boot, hotplug, restart |
-| v0.4.0 — Virtual Media | У розробці: лабораторні ISO/IMG та VM-07.1 штатний порожній CD-ROM, stop/start і двосторонній rollback перевірено | ISO/IMG, USB Mass Storage; тільки читання за замовчуванням |
+| v0.4.0 — Virtual Media | У розробці: штатний ISO Insert/Eject, EBUSY, журнал та фізичне приймання перевірено; Disk Mode у розробці | ISO/IMG, USB Mass Storage; тільки читання за замовчуванням |
 | v0.5.0 — Безпека та системна інтеграція | Заплановано | Авторизація, HTTPS, мінімальні привілеї, мережеві налаштування |
 | v0.6.0 — ATX Power Control | Заплановано | Ізольовані виходи живлення та Reset |
 | v0.7.0 — Advanced Web UI | Заплановано | Відеоналаштування, спецклавіші, віртуальна клавіатура, буфер обміну / передача тексту, UX |
@@ -39,7 +39,7 @@
 
 - [x] VM-07.1: opt-in, порожній CD-ROM, stop/start, HID-only rollback та відновлення з фізичними тестами.
 - [x] VM-07.2A: read-only core, перевірка структури та служб, спільні блокування; 6/6 unit tests та status на X96, SD змонтована, LUN порожній.
-- [ ] VM-07.2B: безпечні named SD insert/eject після визначення безпечного життєвого циклу непорожнього LUN; без eMMC fallback.
+- [x] VM-07.2B: штатний ISO insert/eject з microSD, журнал, повний SHA-256, фізичне приймання, реальний EBUSY та штатне відновлення після unlock. IMG та повний occupied stop/restart — наступні етапи.
 - [ ] VM-07.2C: перемикання CD-ROM / Disk з контрольованим rebind.
 - [ ] VM-07.2D/E: stop/restart з образом, негативні тести, fail-closed, cold boot з/без SD; потім API/UI.
 

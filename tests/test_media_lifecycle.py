@@ -52,6 +52,11 @@ class ReleaseTests(unittest.TestCase):
         self.clear.assert_not_called()
         self.journal.clear_empty.assert_not_called()
 
+    def test_wrong_kind_refuses_release(self):
+        with self.assertRaises(RuntimeError):
+            release_recorded(self.journal, INVOCATION, lambda: BACKING, self.clear, kind="img")
+        self.clear.assert_not_called()
+
     def test_backing_change_before_write(self):
         read = Mock(side_effect=[BACKING, "/other.iso"])
         with self.assertRaises(RuntimeError):
@@ -93,6 +98,7 @@ class StopOrderingTests(unittest.TestCase):
         s.MEDIA_LINK.symlink_to(s.MEDIA)
         self.file = s.LUN / "file"
         self.file.write_text(BACKING)
+        (s.LUN / "cdrom").write_text("1")
         (s.G / "UDC").write_text(s.UDC)
         self.journal = Mock()
         self.journal.read.return_value = RECORD.copy()
@@ -100,7 +106,7 @@ class StopOrderingTests(unittest.TestCase):
     def run_stop(self, failure=False):
         s = self.service
         events = []
-        def validate(media=False, *, require_empty=True):
+        def validate(media=False, *, require_empty=True, mode="cdrom"):
             if media and require_empty:
                 self.assertEqual(s.read(self.file), "")
             events.append("validate")
@@ -120,6 +126,7 @@ class StopOrderingTests(unittest.TestCase):
         def rmdir(path):
             if path == s.MEDIA:
                 self.file.unlink()
+                (s.LUN / "cdrom").unlink()
                 original_rmdir(s.LUN)
                 events.append("remove")
             original_rmdir(path)

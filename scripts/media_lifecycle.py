@@ -7,7 +7,7 @@ manual/root ConfigFS writes can invalidate the journal's provenance.
 from media_journal import TOKEN, classify
 
 
-def release_recorded(journal, invocation, read_backing, clear_backing):
+def release_recorded(journal, invocation, read_backing, clear_backing, *, kind=None):
     """Normal eject only; leave journal cleanup to the caller after validation.
 
     A committed matching transaction is operational provenance, not a kernel
@@ -20,7 +20,7 @@ def release_recorded(journal, invocation, read_backing, clear_backing):
     if not isinstance(invocation, str) or not TOKEN.fullmatch(invocation) or invocation == "0" * 32:
         raise RuntimeError("Missing service invocation for occupied LUN")
     record = journal.read() if journal is not None else None
-    if classify(record, backing, invocation) != "recorded":
+    if classify(record, backing, invocation, kind=kind) != "recorded":
         raise RuntimeError("Unverified occupied LUN; refusing normal eject")
     if read_backing() != backing:
         raise RuntimeError("Backing changed before eject; inspect again")

@@ -79,6 +79,25 @@ class RecoveryTests(unittest.TestCase):
         self.journal.clear_empty.assert_called_once_with("")
         self.assertFalse(result["occupied"])
 
+    def test_disk_recovery_releases_matching_kind(self):
+        backing = "/mnt/kvm-storage/media/img/test.img"
+        self.journal.read.return_value = {**RECORD, "kind": "img", "name": "test.img"}
+        self.gadget = ("disk", "udc", "")
+        occupied = ("disk", "udc", backing)
+        self.base["read"].side_effect = [backing, backing, ""]
+        result = self.run_recovery("recover-eject", [occupied, occupied, self.gadget])
+        self.assertEqual(result["gadget_shape"], "disk")
+        self.assertTrue(result["start_candidate"])
+        self.journal.clear_empty.assert_called_once_with("")
+
+    def test_disk_recovery_refuses_optical_record(self):
+        self.gadget = ("disk", "udc", PATH)
+        self.assertEqual(self.run_recovery("recovery-status")["journal_state"], "uncertain")
+        with self.assertRaises(RuntimeError):
+            self.run_recovery("recover-eject")
+        self.base["put"].assert_not_called()
+        self.journal.clear_empty.assert_not_called()
+
     def test_eject_failure_preserves_journal(self):
         self.gadget = ("optical", "udc", PATH)
         self.base["put"].side_effect = OSError("busy")
@@ -135,7 +154,7 @@ class GadgetSnapshotTests(unittest.TestCase):
             lun = media / "lun.0"
             base = {"ROOT": root, "G": gadget, "MEDIA": media, "LUN": lun,
                     "UDC": "udc", "read": lambda p: p.read_text(),
-                    "validate": Mock(), "verify_nodes": Mock()}
+                    "validate": Mock(), "verify_nodes": Mock(), "media_mode": lambda: "cdrom"}
             self.assertEqual(recovery.gadget_snapshot(base), ("absent", "", ""))
             foreign = root / "other"
             foreign.mkdir()
@@ -146,5 +165,5 @@ class GadgetSnapshotTests(unittest.TestCase):
             (gadget / "UDC").write_text("udc")
             (lun / "file").write_text(PATH)
             self.assertEqual(recovery.gadget_snapshot(base), ("optical", "udc", PATH))
-            base["validate"].assert_called_once_with(media=True, require_empty=False)
+            base["validate"].assert_called_once_with(media=True, require_empty=False, mode="cdrom")
             base["verify_nodes"].assert_called_once_with()

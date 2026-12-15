@@ -43,7 +43,7 @@ def expected_path(record):
     return str(PurePosixPath("/mnt/kvm-storage/media") / record["kind"] / record["name"])
 
 
-def classify(record, backing, invocation):
+def classify(record, backing, invocation, *, kind=None):
     """Classify observations, not kernel inode identity or permission to eject."""
     if record is not None:
         validate(record)
@@ -51,7 +51,8 @@ def classify(record, backing, invocation):
         return "empty" if record is None else "stale-empty"
     if record is None:
         return "foreign"
-    if record["invocation"] != invocation or expected_path(record) != backing:
+    if ((kind is not None and record["kind"] != kind) or
+            record["invocation"] != invocation or expected_path(record) != backing):
         return "uncertain"
     return "recorded" if record["phase"] == "attached" else "uncertain"
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Inspect and manage the standard read-only optical gadget."""
+"""Inspect and manage the standard read-only media gadget."""
 import argparse
 from contextlib import redirect_stdout
 import io
@@ -59,25 +59,27 @@ def storage_snapshot():
 
 def validate_bound(base, *, require_empty=True):
     require({p.name for p in base["ROOT"].iterdir()} == {base["G"].name}, "Unexpected gadget set")
-    base["validate"](media=True, require_empty=require_empty)
+    mode = base["media_mode"]()
+    base["validate"](media=True, require_empty=require_empty, mode=mode)
     require(base["read"](base["G"] / "UDC") == base["UDC"], "Gadget is not bound")
     # The existing verifier emits a human-readable line; preserve JSON-only stdout.
     with redirect_stdout(io.StringIO()):
         base["verify_nodes"]()
+    return mode
 
 
 def validate_empty(base):
-    validate_bound(base)
+    return validate_bound(base)
 
 
 def status(base):
     with lock(GADGET_LOCK):
         check_unit()
-        validate_empty(base)
+        mode = validate_empty(base)
         storage = storage_snapshot()
         check_unit()
-        validate_empty(base)
-        return {"ready": True, "stage": "VM-07.2A", "mode": "cdrom", "occupied": False,
+        require(validate_empty(base) == mode, "Media mode changed during inspection")
+        return {"ready": True, "stage": "VM-07.2A", "mode": mode, "occupied": False,
                 "removable": True, "read_only": True, "mutations_supported": False,
                 "udc": {"state": base["read"](base["U"] / "state"),
                         "speed": base["read"](base["U"] / "current_speed"),
@@ -107,12 +109,12 @@ def journal_status(base):
         invocation = check_unit().get("InvocationID", "")
         require(TOKEN.fullmatch(invocation) and invocation != "0" * 32,
                 "Missing active service invocation identity")
-        validate_bound(base, require_empty=False)
+        mode = validate_bound(base, require_empty=False)
         backing = base["read"](base["LUN"] / "file")
         with open_journal() as journal:
             record = journal.read() if journal is not None else None
-            state = classify(record, backing, invocation)
-            validate_bound(base, require_empty=False)
+            state = classify(record, backing, invocation, kind="iso" if mode == "cdrom" else "img")
+            require(validate_bound(base, require_empty=False) == mode, "Media mode changed during inspection")
             require(base["read"](base["LUN"] / "file") == backing,
                     "Backing changed during journal inspection")
             require(check_unit().get("InvocationID") == invocation,
@@ -135,8 +137,8 @@ def main():
         require(os.geteuid() == 0, "Root required")
         require((args.action in ("status", "journal-status", "recovery-status", "recover-empty", "recover-eject", "media-status", "eject") and args.kind is None and args.name is None) or
                 (args.action == "check-image" and args.kind is not None and args.name is not None) or
-                (args.action == "insert" and args.kind == "iso" and args.name is not None),
-                "Use a status/recovery command, check-image KIND NAME, insert iso NAME or eject")
+                (args.action == "insert" and args.kind in ("iso", "img") and args.name is not None),
+                "Use a status/recovery command, check-image KIND NAME, insert KIND NAME or eject")
         require(args.target_idle == (args.action in ("recover-eject", "eject")),
                 "Eject and recover-eject require --target-idle; other commands do not")
         base = runpy.run_path(str(HERE / "gadget-service.py"))
@@ -148,7 +150,7 @@ def main():
             result = check_image(base, args.kind, args.name)
         elif args.action in ("media-status", "insert", "eject"):
             from media_operations import operate
-            result = operate(base, unit_properties, COMMAND, args.action, args.name)
+            result = operate(base, unit_properties, COMMAND, args.action, args.name, kind=args.kind or "iso")
         else:
             from media_recovery import recover
             result = recover(base, unit_properties, COMMAND, args.action)

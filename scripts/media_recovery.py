@@ -1,4 +1,4 @@
-"""Explicit recovery of a failed or interrupted optical-media lifecycle.
+"""Explicit recovery of a failed or interrupted media lifecycle.
 
 No service jobs are launched, no UDC writes, no forced eject. All callers
 must cooperate with the gadget lock and refrain from concurrent service jobs.
@@ -44,8 +44,9 @@ def gadget_snapshot(base):
         return "absent", "", ""
     require(names == {base["G"].name}, "Unexpected gadget set")
     if base["MEDIA"].exists():
-        base["validate"](media=True, require_empty=False)
-        shape = "optical"
+        mode = base["media_mode"]()
+        base["validate"](media=True, require_empty=False, mode=mode)
+        shape = "optical" if mode == "cdrom" else "disk"
         backing = base["read"](base["LUN"] / "file")
     else:
         base["validate"]()
@@ -67,12 +68,13 @@ def recover(base, get_properties, command, action):
         active = state[0] == "active"
         with open_journal() as journal:
             record = journal.read() if journal is not None else None
-            classification = classify(record, backing, invocation)
+            kind = {"optical": "iso", "disk": "img"}.get(shape)
+            classification = classify(record, backing, invocation, kind=kind)
             # Only validated shapes that the existing opt-in start can accept.
-            compatible = (shape == "optical" and (not active or bool(binding))) or (
+            compatible = (shape in ("optical", "disk") and (not active or bool(binding))) or (
                 not active and shape in ("absent", "hid-only") and not binding)
             empty_allowed = compatible and not backing
-            eject_allowed = (not active and shape == "optical" and bool(invocation)
+            eject_allowed = (not active and shape in ("optical", "disk") and bool(invocation)
                              and classification == "recorded")
 
             def recheck(expected):
@@ -86,7 +88,7 @@ def recover(base, get_properties, command, action):
             if action == "recover-eject":
                 require(eject_allowed, "Normal recovery eject not authorized; use target-side eject")
                 release_recorded(journal, invocation, lambda: base["read"](base["LUN"] / "file"),
-                                 lambda: base["put"](base["LUN"] / "file", ""))
+                                 lambda: base["put"](base["LUN"] / "file", ""), kind=kind)
                 recheck((shape, binding, ""))
                 empty_allowed = compatible
             if action != "recovery-status":

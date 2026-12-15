@@ -63,7 +63,14 @@ def prepare():
     check(not ({p.name for p in ROOT.iterdir()} - {G.name}),
           "Other USB gadget present; no changes made")
 
-def validate(media=False, *, require_empty=True):
+def media_mode():
+    flag = read(LUN / "cdrom")
+    check(flag in ("0", "1"), "Unexpected Mass Storage cdrom")
+    return "cdrom" if flag == "1" else "disk"
+
+
+def validate(media=False, *, require_empty=True, mode="cdrom"):
+    check(mode in ("cdrom", "disk"), "Invalid media mode")
     check(read(ROLE) == "device", "Unexpected USB role")
     check(read(G / "UDC") in ("", UDC), "Unexpected UDC binding")
     check({p.name for p in (G / "configs").iterdir()} == {"c.1"},
@@ -92,7 +99,7 @@ def validate(media=False, *, require_empty=True):
         check((f / "report_desc").read_bytes() == desc, "Descriptor mismatch: " + name)
     if media:
         check(MEDIA_LINK.resolve() == MEDIA.resolve(), "Invalid Mass Storage link")
-        for attr, expected in (("removable", "1"), ("cdrom", "1"), ("ro", "1")):
+        for attr, expected in (("removable", "1"), ("cdrom", "1" if mode == "cdrom" else "0"), ("ro", "1")):
             check(read(LUN / attr) == expected, "Unexpected Mass Storage " + attr)
         if require_empty:
             check(read(LUN / "file") == "", "Unexpected Mass Storage file")
@@ -171,13 +178,14 @@ def stop():
         print("UDC unbound; configuration retained for restart", flush=True)
 
 def start_media():
-    """Opt-in stage 1: standard service, empty optical LUN, no SD dependency."""
+    """Standard empty media gadget; fresh creation defaults to CD-ROM."""
     prepare()
     if not G.exists():
         print("Creating composite gadget", flush=True)
         create()
     if MEDIA.exists():
-        validate(media=True)
+        mode = media_mode()
+        validate(media=True, mode=mode)
         start_binding = not read(G / "UDC")
         if start_binding:
             put(G / "UDC", UDC)
@@ -187,7 +195,7 @@ def start_media():
             if start_binding:
                 put(G / "UDC", "")
             raise
-        print("Empty CD-ROM gadget ready; UDC state:", read(U / "state"), flush=True)
+        print(f"Empty {mode} gadget ready; UDC state:", read(U / "state"), flush=True)
         return
 
     validate()
@@ -220,7 +228,8 @@ def stop_media():
     if not MEDIA.exists():
         stop()
         return
-    validate(media=True, require_empty=False)
+    mode = media_mode()
+    validate(media=True, require_empty=False, mode=mode)
     if read(LUN / "file"):
         from media_lifecycle import release_recorded
         from media_runtime import open_journal
@@ -228,9 +237,10 @@ def stop_media():
         check({p.name for p in ROOT.iterdir()} == {G.name}, "Unexpected gadget set")
         with open_journal() as journal:
             release_recorded(journal, os.environ.get("INVOCATION_ID", ""),
-                             lambda: read(LUN / "file"), lambda: put(LUN / "file", ""))
+                             lambda: read(LUN / "file"), lambda: put(LUN / "file", ""),
+                             kind="iso" if mode == "cdrom" else "img")
     # Never unbind or remove the function until the LUN is verified empty.
-    validate(media=True)
+    validate(media=True, mode=mode)
     if read(G / "UDC"):
         put(G / "UDC", "")
     MEDIA_LINK.unlink()
