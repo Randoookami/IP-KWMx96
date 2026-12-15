@@ -3,6 +3,8 @@
 import argparse
 from contextlib import ExitStack, contextmanager
 import fcntl
+import ctypes
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -167,12 +169,111 @@ def probe(root, identity, folders):
     return "PASS"
 
 
+
+def publish_noreplace(srcdir, src, dstdir, dst):
+    # Linux renameat2: no fallback to a rename that could replace an image.
+    libc = ctypes.CDLL(None, use_errno=True)
+    rename = getattr(libc, "renameat2", None)
+    require(rename is not None, "renameat2 unavailable")
+    rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int,
+                       ctypes.c_char_p, ctypes.c_uint)
+    rename.restype = ctypes.c_int
+    if rename(srcdir, os.fsencode(src), dstdir, os.fsencode(dst), 1) != 0:
+        err = ctypes.get_errno()
+        raise OSError(err, os.strerror(err), dst)
+
+
+def import_test(root, identity, folders, kind):
+    """Only import our two fixed laboratory files; not a general upload API."""
+    require(kind in KINDS, "Choose iso or img")
+    name = "vm-test." + kind
+    source_dir = Path("/var/lib/x96-kvm/media")
+    require(source_dir.resolve(strict=True) == source_dir, "Unexpected source directory")
+    staging, target = folders[".staging"], folders[kind]
+    check_directory(staging, identity)
+    check_directory(target, identity)
+    try:
+        os.stat(name, dir_fd=target, follow_symlinks=False)
+    except FileNotFoundError:
+        pass
+    else:
+        raise StorageError("Destination already exists; refusing overwrite")
+
+    with ExitStack() as stack:
+        source_root = os.open(source_dir, DIR_FLAGS)
+        stack.callback(os.close, source_root)
+        info = os.fstat(source_root)
+        require(info.st_uid == 0 and info.st_gid == 0
+                and stat.S_IMODE(info.st_mode) == 0o700, "Unsafe source directory")
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
+                     dir_fd=source_root)
+        source = stack.enter_context(os.fdopen(fd, "rb"))
+        before = os.fstat(source.fileno())
+        size = before.st_size
+        require(stat.S_ISREG(before.st_mode) and before.st_uid == 0
+                and stat.S_IMODE(before.st_mode) == 0o400, "Invalid laboratory source")
+        if kind == "iso":
+            require(614400 <= size <= 16777216 and size % 2048 == 0, "Invalid lab ISO size")
+            source.seek(16 * 2048)
+            require(source.read(7) == b"\x01CD001\x01", "Missing ISO9660 descriptor")
+        else:
+            require(size == 67108864, "Invalid lab IMG size")
+            source.seek(54)
+            require(source.read(8) == b"FAT16   ", "Missing lab FAT16 marker")
+            source.seek(510)
+            require(source.read(2) == b"\x55\xaa", "Missing FAT boot sector signature")
+        source.seek(0)
+        require(capacity(root)["free_bytes"] >= size + 128 * 1024 * 1024,
+                "Not enough free space (128 MiB reserve)")
+        require(validate_root(root) == identity, "Storage changed before import")
+        temp = ".import-" + secrets.token_hex(16) + ".part"
+        fd = os.open(temp, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                     0o600, dir_fd=staging)
+        published = False
+        try:
+            digest = hashlib.sha256()
+            remaining = size
+            with os.fdopen(fd, "w+b") as output:
+                require(mount_id(output.fileno()) == identity, "Unexpected staging mount")
+                while remaining:
+                    chunk = source.read(min(1024 * 1024, remaining))
+                    require(chunk, "Source ended prematurely")
+                    require(output.write(chunk) == len(chunk), "Short image write")
+                    digest.update(chunk)
+                    remaining -= len(chunk)
+                require(not source.read(1), "Source grew during copy")
+                after = os.fstat(source.fileno())
+                require((before.st_size, before.st_mtime_ns, before.st_ctime_ns) ==
+                        (after.st_size, after.st_mtime_ns, after.st_ctime_ns),
+                        "Source changed during copy")
+                output.flush()
+                os.fsync(output.fileno())
+                require(os.fstat(output.fileno()).st_size == size, "Staged size mismatch")
+                output.seek(0)
+                require(hashlib.file_digest(output, "sha256").hexdigest() == digest.hexdigest(),
+                        "Staged SHA-256 mismatch")
+            require(validate_root(root) == identity, "Storage changed before publication")
+            check_directory(target, identity)
+            publish_noreplace(staging, temp, target, name)
+            published = True
+            os.fsync(target)
+            os.fsync(staging)
+            return {"name": name, "kind": kind, "size_bytes": size,
+                    "sha256": digest.hexdigest(), "verified": True}
+        finally:
+            if not published:
+                os.unlink(temp, dir_fd=staging)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("status", "list", "probe"))
+    parser.add_argument("action", choices=("status", "list", "probe", "import-test"))
+    parser.add_argument("kind", nargs="?", choices=KINDS)
     args = parser.parse_args()
     try:
         require(os.geteuid() == 0, "Root required in laboratory version")
+        require((args.action == "import-test") == (args.kind is not None),
+                "Only import-test requires iso or img")
         lockfd = os.open(LOCK, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
         with os.fdopen(lockfd, "w") as lock:
             info = os.fstat(lock.fileno())
@@ -185,6 +286,9 @@ def main():
                     result["images"] = inventory(folders, identity)
                 elif args.action == "probe":
                     result["write_probe"] = probe(root, identity, folders)
+                elif args.action == "import-test":
+                    result["imported"] = import_test(root, identity, folders, args.kind)
+                    result.update(capacity(root))
                 require(validate_root(root) == identity, "Storage changed during operation")
         print(json.dumps(result, indent=2))
         return 0
