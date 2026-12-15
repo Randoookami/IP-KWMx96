@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 """VM-07.2A: inspect the validated standard empty optical gadget; no media writes."""
 import argparse
-from contextlib import contextmanager, redirect_stdout
-import fcntl
+from contextlib import redirect_stdout
 import io
 import json
 import os
 from pathlib import Path
 import runpy
-import stat
 import subprocess
 import sys
 
+from media_journal import TOKEN, classify
+from media_runtime import GADGET_LOCK, lock, open_journal
+
 HERE = Path(__file__).resolve().parent
-GADGET_LOCK = "/run/lock/x96-kvm-virtual-media-lab.lock"
 UNIT = "x96-kvm-gadget.service"
 COMMAND = "/usr/bin/python3 /opt/x96-kvm/scripts/gadget-service.py"
 
@@ -23,25 +23,8 @@ def require(condition, message):
         raise RuntimeError(message)
 
 
-@contextmanager
-def lock(path, *, strict=False):
-    flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
-    fd = os.open(path, flags, 0o600)
-    try:
-        info = os.fstat(fd)
-        mode = stat.S_IMODE(info.st_mode)
-        require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1
-                and (mode == 0o600 if strict else not mode & 0o022), "Unsafe lock file")
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        named = os.stat(path, follow_symlinks=False)
-        require((info.st_dev, info.st_ino) == (named.st_dev, named.st_ino), "Lock replaced")
-        yield
-    finally:
-        os.close(fd)
-
-
 def unit_properties():
-    props = "ActiveState,SubState,Result,ExecStart,ExecStop,NeedDaemonReload"
+    props = "ActiveState,SubState,Result,ExecStart,ExecStop,NeedDaemonReload,InvocationID"
     output = subprocess.run(["systemctl", "show", "--no-pager", "-p", props, UNIT],
                             check=True, capture_output=True, text=True, timeout=5).stdout
     return dict(line.split("=", 1) for line in output.splitlines() if "=" in line)
@@ -57,6 +40,7 @@ def check_unit():
         require(value.count("argv[]=") == 1 and
                 f"argv[]={COMMAND} {action} --virtual-media ;" in value,
                 "Standard Virtual Media opt-in is not effective")
+    return props
 
 
 def storage_snapshot():
@@ -73,13 +57,17 @@ def storage_snapshot():
         return {"ready": False, "error": str(error)}
 
 
-def validate_empty(base):
+def validate_bound(base, *, require_empty=True):
     require({p.name for p in base["ROOT"].iterdir()} == {base["G"].name}, "Unexpected gadget set")
-    base["validate"](media=True)  # Existing strict descriptor, link and empty LUN validation.
+    base["validate"](media=True, require_empty=require_empty)
     require(base["read"](base["G"] / "UDC") == base["UDC"], "Gadget is not bound")
     # The existing verifier emits a human-readable line; preserve JSON-only stdout.
     with redirect_stdout(io.StringIO()):
         base["verify_nodes"]()
+
+
+def validate_empty(base):
+    validate_bound(base)
 
 
 def status(base):
@@ -114,21 +102,48 @@ def check_image(base, kind, name):
                             "mutations_supported": False}
 
 
+def journal_status(base):
+    with lock(GADGET_LOCK):
+        invocation = check_unit().get("InvocationID", "")
+        require(TOKEN.fullmatch(invocation) and invocation != "0" * 32,
+                "Missing active service invocation identity")
+        validate_bound(base, require_empty=False)
+        backing = base["read"](base["LUN"] / "file")
+        with open_journal() as journal:
+            record = journal.read() if journal is not None else None
+            state = classify(record, backing, invocation)
+            validate_bound(base, require_empty=False)
+            require(base["read"](base["LUN"] / "file") == backing,
+                    "Backing changed during journal inspection")
+            require(check_unit().get("InvocationID") == invocation,
+                    "Service invocation changed during inspection")
+            return {"ready": state == "empty", "stage": "VM-07.2B.2",
+                    "journal_state": state, "journal_present": record is not None,
+                    "runtime_directory_present": journal is not None,
+                    "occupied": bool(backing), "ownership_verified": False,
+                    "mutations_supported": False}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("status", "check-image"))
+    parser.add_argument("action", choices=("status", "check-image", "journal-status"))
     parser.add_argument("kind", nargs="?", choices=("iso", "img"))
     parser.add_argument("name", nargs="?")
     args = parser.parse_args()
     try:
         require(os.geteuid() == 0, "Root required")
-        require((args.action == "status" and args.kind is None and args.name is None) or
+        require((args.action in ("status", "journal-status") and args.kind is None and args.name is None) or
                 (args.action == "check-image" and args.kind is not None and args.name is not None),
-                "Use status or check-image KIND NAME")
+                "Use status, journal-status or check-image KIND NAME")
         base = runpy.run_path(str(HERE / "gadget-service.py"))
-        result = status(base) if args.action == "status" else check_image(base, args.kind, args.name)
+        if args.action == "status":
+            result = status(base)
+        elif args.action == "journal-status":
+            result = journal_status(base)
+        else:
+            result = check_image(base, args.kind, args.name)
         print(json.dumps(result, indent=2))
-        return 0
+        return 0 if result["ready"] else 2
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         print(json.dumps({"ready": False, "error": str(error)}, indent=2))
         return 2

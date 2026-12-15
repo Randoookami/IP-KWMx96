@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Prepare the validated X96 composite configuration; no bootloader changes."""
 import argparse
-import fcntl
 import os
 from pathlib import Path
 import runpy
@@ -64,7 +63,7 @@ def prepare():
     check(not ({p.name for p in ROOT.iterdir()} - {G.name}),
           "Other USB gadget present; no changes made")
 
-def validate(media=False):
+def validate(media=False, *, require_empty=True):
     check(read(ROLE) == "device", "Unexpected USB role")
     check(read(G / "UDC") in ("", UDC), "Unexpected UDC binding")
     check({p.name for p in (G / "configs").iterdir()} == {"c.1"},
@@ -93,8 +92,10 @@ def validate(media=False):
         check((f / "report_desc").read_bytes() == desc, "Descriptor mismatch: " + name)
     if media:
         check(MEDIA_LINK.resolve() == MEDIA.resolve(), "Invalid Mass Storage link")
-        for attr, expected in (("removable", "1"), ("cdrom", "1"), ("ro", "1"), ("file", "")):
+        for attr, expected in (("removable", "1"), ("cdrom", "1"), ("ro", "1")):
             check(read(LUN / attr) == expected, "Unexpected Mass Storage " + attr)
+        if require_empty:
+            check(read(LUN / "file") == "", "Unexpected Mass Storage file")
         check({p.name for p in MEDIA.iterdir() if p.is_dir()} == {"lun.0"}, "Unexpected LUN set")
 
 def verify_nodes():
@@ -229,6 +230,27 @@ def stop_media():
     print("Virtual Media removed; baseline HID retained unbound", flush=True)
 
 
+def media_action(action):
+    from media_runtime import GADGET_LOCK, lock, open_journal
+
+    # Bounded wait for a cooperating status/selection operation. No indefinite
+    # wait inside the 15-second systemd stop timeout; contention can still fail.
+    with lock(GADGET_LOCK, wait_seconds=8):
+        if action == "start":
+            with open_journal(create=True) as journal:
+                check(journal.read() is None, "Existing media journal; inspect before start")
+                start_media()
+        else:
+            stop_media()  # Still refuses an occupied LUN, regardless of journal.
+            check(not MEDIA.exists() and not MEDIA_LINK.exists() and not MEDIA_LINK.is_symlink(),
+                  "Mass Storage not fully removed; journal retained")
+            if G.exists():
+                check(not read(G / "UDC"), "UDC still bound; journal retained")
+            with open_journal() as journal:
+                if journal is not None:
+                    journal.clear_empty("")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("action", choices=("start", "stop"))
@@ -236,9 +258,7 @@ def main():
     a = p.parse_args()
     check(os.geteuid() == 0, "Root required")
     if a.virtual_media:
-        with open("/run/lock/x96-kvm-virtual-media-lab.lock", "a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            (start_media if a.action == "start" else stop_media)()
+        media_action(a.action)
         return
     if a.action == "start":
         start()
