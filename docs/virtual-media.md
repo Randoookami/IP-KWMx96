@@ -52,3 +52,18 @@ Source: operator-provided diagnostic output and confirmation of newly inserted m
 - Offline backup preferred: upstream documents booting from USB/SD using vendor U-Boot without installing multiboot; exact boot path on this device remains unverified. Use separate USB boot media if feasible and keep the microSD as destination. Do not run multiboot setup or eMMC install scripts. Verify source identity and unmounted state in recovery OS before imaging. Backup and recovery remain PENDING.
 
 Reference: https://github.com/devmfc/debian-on-amlogic#boot-process
+
+## VM-00 — SD and DWC2 follow-up, 2026-12-15
+
+Operator logs confirm mmcblk0 is SD, mmcblk1 is MMC (016G72). SD partition exFAT, read-only mount succeeded and was unmounted. Capacity 53734277120 bytes; free 53733490688 bytes; used 786432 bytes. Full accessible eMMC raw backup (user area + boot0/boot1) needs 15766388736 bytes, leaving 37967101952 bytes before filesystem overhead/metadata. No formatting or writes to SD contents performed. Backup storage capacity and read-only mount: PASS; backup creation and verification: PENDING.
+
+DWC2 boot log: EPs: 7, dedicated fifos, 712 entries in SPRAM. Upstream gadget.c derives logged count from num_dev_ep + 1 (EP0 included); endpoint directions come separately from dev_ep_dirs. Proposed composite requires 4 IN and 2 OUT non-control endpoints. The count is encouraging but does not establish available directions, usable FIFO allocation or successful enumeration. Actual bind/configuration/data transfer remain PENDING.
+
+CONFIG_USB_DWC2=y, CONFIG_USB_DWC2_DUAL_ROLE=y, CONFIG_DEBUG_FS=y, CONFIG_DEBUG_FS_ALLOW_NONE=y. Attempted debugfs mount failed with unknown filesystem type, consistent with default registration disabled by kernel config. Do not change boot parameters/kernel/DTB just to access debugfs. Regulator lookup warnings already occur with functioning HID; no change proposed.
+
+Next gate: independent USB boot with matching X96 Mini image, verify eMMC partitions are not mounted or used as swap, re-identify devices, then image eMMC to SD. Upstream README describes reset/update button boot without modifying U-Boot environment; this exact unit remains untested for independent USB boot in the current configuration. No bootloader setup/install scripts. Do not publish SD identifiers or raw logs.
+
+References:
+- https://code.googlesource.com/linux/torvalds/linux/+/7bcf809b1e7889ab7e75fe1fcf8f1a98332f36d2/drivers/usb/dwc2/gadget.c
+- https://linux.googlesource.com/linux/kernel/git/torvalds/linux/+/e34881c84c255bc300f24d9fe685324be20da3d1/lib/Kconfig.debug
+- https://github.com/devmfc/debian-on-amlogic/blob/main/README.md
