@@ -37,3 +37,18 @@ Rollback: закрити керування, відмонтувати носій
 Після успіху окремо тестувати eject/insert через lun.0/file, зміну типу CD-ROM/USB disk, ISO boot в BIOS/UEFI. Підтримка online зміни режиму не припускається до перевірки. Потім адаптувати validate/start/stop, API, UI, ліміти сховища та MJPEG reconnect. Порти 8080/8081 лишаються loopback; не публікувати сирі журнали з приватними даними.
 
 Джерела: [Linux Mass Storage Gadget](https://docs.kernel.org/usb/mass-storage.html), [ConfigFS Gadget](https://docs.kernel.org/usb/gadget_configfs.html).
+
+## VM-00 — preflight results, 2026-12-15
+
+Source: operator-provided diagnostic output and confirmation of newly inserted microSD.
+
+- Local checkout feature/autostart at fd57d558798c19eda9eb9883ae51422e47ef2e7b, clean working tree. Debian 13.7, Linux 6.18.59-meson64.
+- Three services active/enabled, zero failed units. UDC c9100000.usb, dwc2 driver, configured/high-speed, role device, gadget x96kvm. HID report lengths 8/4/6, no_out_endpoint 0/1/1 respectively, major:minor mapping 236:0/1/2 on this boot only.
+- Existing configuration needs 3 interrupt IN and 1 interrupt OUT; planned Mass Storage adds 1 bulk IN and 1 bulk OUT. DebugFS listing returned no output; available endpoint/FIFO resources not yet established. No Mass Storage bind attempted.
+- UVC on xHCI 480M; status HW MJPEG 1920x1080, capture/queue/client 30 FPS, one video client, HID ready=true/active=false. SoC 43 C, MemAvailable 1607192 KiB, root free 9.5 GiB.
+- eMMC user area mmcblk1: 15758000128 bytes; boot0 and boot1: 4194304 bytes each, read-only. Total 15766388736 bytes. Root ext4 on p2, boot vfat on p1.
+- Operator added microSD, mmcblk0 with mmcblk0p1 exFAT, reported 50 GiB by lsblk, unmounted. Actual free space and card identity via sysfs pending. Do not format. Candidate backup destination and possible future media store; backups must also be copied off-device, and must not be exposed through Virtual Media API.
+- mkfs.vfat, losetup, dd, gzip, zstd and sha256sum available. mtools, sfdisk, mmc utilities absent. No package or working code changes performed.
+- Offline backup preferred: upstream documents booting from USB/SD using vendor U-Boot without installing multiboot; exact boot path on this device remains unverified. Use separate USB boot media if feasible and keep the microSD as destination. Do not run multiboot setup or eMMC install scripts. Verify source identity and unmounted state in recovery OS before imaging. Backup and recovery remain PENDING.
+
+Reference: https://github.com/devmfc/debian-on-amlogic#boot-process
