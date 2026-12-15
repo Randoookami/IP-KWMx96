@@ -1,0 +1,17 @@
+[Unit]
+Description=IP-KWMx96 USB Composite HID
+After=systemd-modules-load.service sys-kernel-config.mount
+RequiresMountsFor=/opt/x96-kvm
+Before=x96-kvm-web.service x96-kvm-video.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/x96-kvm
+ExecStart=/usr/bin/python3 /opt/x96-kvm/scripts/gadget-service.py start
+ExecStop=/usr/bin/python3 /opt/x96-kvm/scripts/gadget-service.py stop
+TimeoutStartSec=60
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

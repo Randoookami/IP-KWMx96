@@ -1,0 +1,17 @@
+[Unit]
+Description=IP-KWMx96 MJPEG video (loopback)
+Wants=x96-kvm-gadget.service
+After=x96-kvm-gadget.service
+RequiresMountsFor=/opt/x96-kvm
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/x96-kvm
+ExecStart=/bin/bash /opt/x96-kvm/scripts/start-video.sh
+Restart=always
+RestartSec=5
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target
