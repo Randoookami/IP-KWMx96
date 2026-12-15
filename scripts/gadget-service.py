@@ -220,7 +220,16 @@ def stop_media():
     if not MEDIA.exists():
         stop()
         return
-    # Stage 1 only: an unexpected backing file is not ours to detach.
+    validate(media=True, require_empty=False)
+    if read(LUN / "file"):
+        from media_lifecycle import release_recorded
+        from media_runtime import open_journal
+
+        check({p.name for p in ROOT.iterdir()} == {G.name}, "Unexpected gadget set")
+        with open_journal() as journal:
+            release_recorded(journal, os.environ.get("INVOCATION_ID", ""),
+                             lambda: read(LUN / "file"), lambda: put(LUN / "file", ""))
+    # Never unbind or remove the function until the LUN is verified empty.
     validate(media=True)
     if read(G / "UDC"):
         put(G / "UDC", "")
@@ -241,7 +250,7 @@ def media_action(action):
                 check(journal.read() is None, "Existing media journal; inspect before start")
                 start_media()
         else:
-            stop_media()  # Still refuses an occupied LUN, regardless of journal.
+            stop_media()  # Refuses unknown media; releases only a committed transaction.
             check(not MEDIA.exists() and not MEDIA_LINK.exists() and not MEDIA_LINK.is_symlink(),
                   "Mass Storage not fully removed; journal retained")
             if G.exists():
