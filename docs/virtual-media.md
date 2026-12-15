@@ -79,3 +79,11 @@ Next: verify identities, exact source sizes, absence of mounts/swap again immedi
 ## VM-00 — first backup attempt, 2026-12-15
 
 Operator log: safety checks PASS, SD mounted RW with sufficient free space, new backup directory and metadata created. First dd command rejected invalid output flag 'excl' before copying. No successful image or SHA-256 verification yet. Correct GNU dd syntax is conv=excl,fsync (not oflag=excl); locally checked creation and refusal to overwrite an existing test file. Retry with corrected syntax in a new unique directory; retain previous incomplete directory until successful verification. Confirm SD unmounted before retry. The systemd fstab cache hint did not prevent mounting and is unrelated to dd. Backup remains PENDING; no changes to production code or kernel.
+
+## VM-00 — verified offline backup, 2026-12-15
+
+Operator-provided console output confirms corrected retry completed successfully. Independent USB Debian, safety checks PASS; copied eMMC user area (15758000128 bytes, 1796.76 s including flush, 8.8 MB/s), boot0 and boot1 (4194304 bytes each). All expected file sizes passed. SHA-256 calculated directly from the three source devices; SD flushed, unmounted, remounted RO; sha256sum -c returned OK for all three files; final unmount PASS. Total image bytes 15766388736, SD reported 36 GiB free (rounded). Boot0 and boot1 hashes match each other; this establishes equal contents, not their purpose. Backup creation and integrity verification: PASS. Raw images, checksums, local directory identifiers and raw logs are kept private. No eMMC writes were part of the backup procedure. No restore, EXT_CSD/RPMB capture or off-device copy confirmed yet.
+
+Decision: retain this one-time baseline as a local recovery option; full block backups are not a prerequisite for routine ConfigFS changes. Prioritize reproducible clean Debian installation, dependency management, automated deployment, update/uninstall and tested rollback from Git over device-specific images. Current installer only handles unit files; clean deployment still requires work and testing.
+
+Next: copy the verified backup to independent storage, boot original Debian 13.7 / 6.18.59-meson64 from eMMC without USB boot media, confirm existing services and physical KVM operation before any Mass Storage changes. VM-01 remains NOT TESTED.
