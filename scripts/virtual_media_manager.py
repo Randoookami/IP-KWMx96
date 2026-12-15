@@ -119,7 +119,7 @@ def main():
     parser.add_argument("action", choices=("status", "check-image"))
     parser.add_argument("kind", nargs="?", choices=("iso", "img"))
     parser.add_argument("name", nargs="?")
-    parser.parse_args()
+    args = parser.parse_args()
     try:
         require(os.geteuid() == 0, "Root required")
         require((args.action == "status" and args.kind is None and args.name is None) or
