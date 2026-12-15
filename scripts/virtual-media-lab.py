@@ -2,12 +2,15 @@
 """Temporary VM-02 test; normal systemd units must be stopped before start/stop."""
 import argparse
 import fcntl
+import hashlib
 import os
 from pathlib import Path
 import runpy
 import stat
 import subprocess
 import sys
+
+import storage_manager as STORAGE
 
 BASE = runpy.run_path(str(Path(__file__).resolve().with_name('gadget-service.py')))
 G, CFG, U, UDC = (BASE[k] for k in ('G', 'CFG', 'U', 'UDC'))
@@ -115,7 +118,42 @@ def start(cdrom=False):
         raise
 
 
-def change_medium(insert):
+def insert_sd(image):
+    # Hold the same lock as storage import and keep the validated file/mount
+    # open until the kernel has acquired its own backing-file reference.
+    kind = 'iso' if image == ISO else 'img'
+    path = STORAGE.MOUNT / 'media' / kind / image.name
+    lockfd = os.open(STORAGE.LOCK, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    with os.fdopen(lockfd, 'w') as lock:
+        info = os.fstat(lock.fileno())
+        check(stat.S_ISREG(info.st_mode) and info.st_uid == 0
+              and stat.S_IMODE(info.st_mode) == 0o600, 'Unsafe storage lock')
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with STORAGE.storage() as (root, identity, folders):
+            fd = os.open(image.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
+                         dir_fd=folders[kind])
+            with os.fdopen(fd, 'rb') as stream:
+                info = os.fstat(stream.fileno())
+                check(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_gid == 0
+                      and not (info.st_mode & 0o077)
+                      and STORAGE.mount_id(stream.fileno()) == identity, 'Unsafe SD image')
+                image_check(image)
+                with image.open('rb') as original:
+                    check(info.st_size == os.fstat(original.fileno()).st_size, 'SD image size mismatch')
+                    check(hashlib.file_digest(stream, 'sha256').digest() ==
+                          hashlib.file_digest(original, 'sha256').digest(), 'SD image SHA-256 mismatch')
+                check(STORAGE.validate_root(root) == identity, 'Storage changed before attach')
+                check(not read(LUN / 'file'), 'Medium already present; eject first')
+                check(os.stat(path).st_dev == info.st_dev and os.stat(path).st_ino == info.st_ino,
+                      'SD image path changed')
+                # Kernel opens the pinned file via procfs, not a path which
+                # might now resolve onto the underlying eMMC filesystem.
+                put(LUN / 'file', f'/proc/{os.getpid()}/fd/{stream.fileno()}')
+                check(read(LUN / 'file') == str(path), 'SD backing file readback mismatch')
+                return str(path)
+
+
+def change_medium(insert, sd=False):
     # Operator must unmount the target's test filesystem and stop all media I/O first.
     # Standard services must remain inactive; transient laboratory services may run.
     for unit in UNITS[:3]:
@@ -133,12 +171,17 @@ def change_medium(insert):
     image = ISO if mode == '1' else IMAGE
     BASE['verify_nodes']()
     current = read(LUN / 'file')
-    check(current in ('', str(image)), 'Unexpected backing file; refusing to modify')
+    kind = 'iso' if mode == '1' else 'img'
+    sd_path = STORAGE.MOUNT / 'media' / kind / image.name
+    check(current in ('', str(image), str(sd_path)), 'Unexpected backing file; refusing to modify')
     if insert:
-        image_check(image)
         check(not current, 'Medium already present; eject first')
-        put(LUN / 'file', image)
-        expected = str(image)
+        if sd:
+            expected = insert_sd(image)
+        else:
+            image_check(image)
+            put(LUN / 'file', image)
+            expected = str(image)
     else:
         expected = ''
         if current:
@@ -168,7 +211,7 @@ def status():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('preflight', 'start', 'start-iso', 'stop', 'status', 'eject', 'insert'))
+    parser.add_argument('action', choices=('preflight', 'start', 'start-iso', 'stop', 'status', 'eject', 'insert', 'insert-sd'))
     args = parser.parse_args()
     check(os.geteuid() == 0, 'Root required')
     with open('/run/lock/x96-kvm-virtual-media-lab.lock', 'a') as lock:
@@ -178,8 +221,8 @@ def main():
             remove_media()
         elif args.action == 'start-iso':
             start(cdrom=True)
-        elif args.action in ('eject', 'insert'):
-            change_medium(args.action == 'insert')
+        elif args.action in ('eject', 'insert', 'insert-sd'):
+            change_medium(args.action != 'eject', sd=args.action == 'insert-sd')
         else:
             {'preflight': preflight, 'start': start, 'status': status}[args.action]()
 
