@@ -96,14 +96,38 @@ def status(base):
                         "physical_connection_verified": False}, "storage": storage}
 
 
+def check_image(base, kind, name):
+    import storage_manager as storage
+    from media_image import open_image
+
+    with lock(GADGET_LOCK):
+        check_unit()
+        validate_empty(base)
+        with lock(storage.LOCK, strict=True):
+            with storage.storage() as (root, identity, folders):
+                with open_image(storage, root, identity, folders, kind, name) as (_, info):
+                    check_unit()
+                    validate_empty(base)
+                    require(storage.validate_root(root) == identity, "Storage changed during inspection")
+                    return {"ready": True, "stage": "VM-07.2B.1", "image": info,
+                            "content_verified": False, "attached": False,
+                            "mutations_supported": False}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("status",))
+    parser.add_argument("action", choices=("status", "check-image"))
+    parser.add_argument("kind", nargs="?", choices=("iso", "img"))
+    parser.add_argument("name", nargs="?")
     parser.parse_args()
     try:
         require(os.geteuid() == 0, "Root required")
+        require((args.action == "status" and args.kind is None and args.name is None) or
+                (args.action == "check-image" and args.kind is not None and args.name is not None),
+                "Use status or check-image KIND NAME")
         base = runpy.run_path(str(HERE / "gadget-service.py"))
-        print(json.dumps(status(base), indent=2))
+        result = status(base) if args.action == "status" else check_image(base, args.kind, args.name)
+        print(json.dumps(result, indent=2))
         return 0
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         print(json.dumps({"ready": False, "error": str(error)}, indent=2))
